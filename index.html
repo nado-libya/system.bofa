@@ -1,0 +1,981 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>BØFA Manager Pro</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#2563eb',
+                        secondary: '#1e40af',
+                        accent: '#f59e0b',
+                        dark: '#0f172a',
+                        light: '#f8fafc'
+                    },
+                    fontFamily: {
+                        sans: ['Tajawal', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- Google Fonts: Tajawal -->
+    <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;900&display=swap" rel="stylesheet">
+    
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <!-- React & ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        body { font-family: 'Tajawal', sans-serif; background-color: #f1f5f9; -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        
+        /* Print Styles */
+        @media print {
+            body * { visibility: hidden; }
+            #printable-report, #printable-report * { visibility: visible; }
+            #printable-report { position: absolute; left: 0; top: 0; width: 100%; direction: rtl; }
+            .no-print { display: none !important; }
+        }
+        
+        .glass-nav { background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(10px); border-top: 1px solid #e2e8f0; }
+        .fab { box-shadow: 0 10px 25px -5px rgba(37, 99, 235, 0.5); }
+        
+        /* Bottom Sheet Animation */
+        .bottom-sheet-enter { transform: translateY(100%); }
+        .bottom-sheet-enter-active { transform: translateY(0); transition: transform 300ms ease-out; }
+        .bottom-sheet-exit { transform: translateY(0); }
+        .bottom-sheet-exit-active { transform: translateY(100%); transition: transform 200ms ease-in; }
+    </style>
+</head>
+<body class="text-slate-800 pb-20 md:pb-0">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+
+        // --- Utility Functions ---
+        const generateId = () => Math.random().toString(36).substr(2, 9);
+        const formatDate = (dateString) => new Date(dateString).toLocaleDateString('ar-LY', { year: 'numeric', month: 'short', day: 'numeric' });
+        const formatMoney = (amount) => Number(amount).toLocaleString('ar-LY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+        // --- Custom Hook for LocalStorage ---
+        function useLocalStorage(key, initialValue) {
+            const [storedValue, setStoredValue] = useState(() => {
+                try {
+                    const item = window.localStorage.getItem(key);
+                    return item ? JSON.parse(item) : initialValue;
+                } catch (error) { return initialValue; }
+            });
+            const setValue = (value) => {
+                try {
+                    const valueToStore = value instanceof Function ? value(storedValue) : value;
+                    setStoredValue(valueToStore);
+                    window.localStorage.setItem(key, JSON.stringify(valueToStore));
+                } catch (error) { console.log(error); }
+            };
+            return [storedValue, setValue];
+        }
+
+        // --- Main App Component ---
+        function App() {
+            // Data States
+            const [isLogged, setIsLogged] = useLocalStorage('bofa_logged', false);
+            const [pin, setPin] = useLocalStorage('bofa_pin', '0000');
+            const [employees, setEmployees] = useLocalStorage('bofa_employees', []);
+            const [transactions, setTransactions] = useLocalStorage('bofa_transactions', []);
+            const [expenses, setExpenses] = useLocalStorage('bofa_expenses', []);
+            const [archives, setArchives] = useLocalStorage('bofa_archives', []); // Stores closed periods
+            const [settings, setSettings] = useLocalStorage('bofa_settings', {
+                companyName: 'شركتي', currency: 'د.ل'
+            });
+
+            // UI States
+            const [activeTab, setActiveTab] = useState('dashboard');
+            const [selectedEmployee, setSelectedEmployee] = useState(null);
+            const [reportHtml, setReportHtml] = useState(null);
+            
+            // Global Modals
+            const [showGlobalEmpModal, setShowGlobalEmpModal] = useState(false);
+            const [showGlobalExpModal, setShowGlobalExpModal] = useState(false);
+
+            if (!isLogged) return <LoginScreen correctPin={pin} onLogin={() => setIsLogged(true)} />;
+
+            if (reportHtml) {
+                return (
+                    <div className="bg-slate-100 min-h-screen p-2 md:p-8">
+                        <div className="max-w-4xl mx-auto flex justify-between items-center mb-6 no-print bg-white p-4 rounded-2xl shadow-sm">
+                            <button onClick={() => setReportHtml(null)} className="px-5 py-2 bg-slate-100 text-slate-700 rounded-xl font-bold hover:bg-slate-200 transition"><i className="fas fa-arrow-right ml-2"></i> رجوع</button>
+                            <button onClick={() => window.print()} className="px-6 py-2 bg-primary text-white rounded-xl font-bold shadow-lg shadow-blue-500/30 hover:bg-blue-700 transition"><i className="fas fa-print ml-2"></i> طباعة / حفظ كـ PDF</button>
+                        </div>
+                        <div id="printable-report" className="max-w-4xl mx-auto bg-white shadow-xl min-h-[1056px] relative" dangerouslySetInnerHTML={{ __html: reportHtml }}></div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="flex flex-col md:flex-row min-h-screen">
+                    {/* Desktop Sidebar */}
+                    <div className="hidden md:flex flex-col w-64 bg-dark text-white p-4 fixed h-full z-10">
+                        <div className="text-3xl font-black mb-8 text-center text-primary mt-4 flex items-center justify-center gap-2">
+                            <i className="fas fa-layer-group text-white"></i> BØFA<span className="text-white font-light text-xl">Pro</span>
+                        </div>
+                        <nav className="flex flex-col gap-2">
+                            <NavItem icon="fa-chart-pie" label="الرئيسية" active={activeTab === 'dashboard'} onClick={() => {setActiveTab('dashboard'); setSelectedEmployee(null);}} />
+                            <NavItem icon="fa-users" label="الموظفين" active={activeTab === 'employees'} onClick={() => {setActiveTab('employees'); setSelectedEmployee(null);}} />
+                            <NavItem icon="fa-money-bill-wave" label="المصروفات" active={activeTab === 'expenses'} onClick={() => {setActiveTab('expenses'); setSelectedEmployee(null);}} />
+                            <NavItem icon="fa-file-pdf" label="التقارير" active={activeTab === 'reports'} onClick={() => {setActiveTab('reports'); setSelectedEmployee(null);}} />
+                            <NavItem icon="fa-archive" label="الأرشيف" active={activeTab === 'archive'} onClick={() => {setActiveTab('archive'); setSelectedEmployee(null);}} />
+                            <NavItem icon="fa-cog" label="الإعدادات" active={activeTab === 'settings'} onClick={() => {setActiveTab('settings'); setSelectedEmployee(null);}} />
+                        </nav>
+                        <div className="mt-auto flex items-center gap-3 p-3 bg-slate-800 rounded-xl">
+                            <div className="w-10 h-10 bg-gradient-to-tr from-primary to-blue-400 rounded-full flex items-center justify-center font-bold shadow-inner">M</div>
+                            <div>
+                                <div className="text-sm font-bold">المدير</div>
+                                <div className="text-xs text-slate-400 cursor-pointer hover:text-white transition" onClick={() => setIsLogged(false)}>تسجيل خروج</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Main Content Area */}
+                    <div className="flex-1 md:mr-64 relative">
+                        {/* Header */}
+                        <header className="bg-white/80 backdrop-blur-md shadow-sm p-4 sticky top-0 z-10 flex justify-between items-center">
+                            <h1 className="text-xl font-bold text-slate-800 flex items-center gap-2">
+                                {activeTab === 'dashboard' && <><i className="fas fa-chart-pie text-primary"></i> الرئيسية</>}
+                                {activeTab === 'employees' && !selectedEmployee && <><i className="fas fa-users text-primary"></i> إدارة الموظفين</>}
+                                {activeTab === 'employees' && selectedEmployee && (
+                                    <span className="flex items-center cursor-pointer hover:text-primary transition" onClick={() => setSelectedEmployee(null)}>
+                                        <i className="fas fa-arrow-right ml-2 text-primary"></i> ملف {selectedEmployee.name.split(' ')[0]}
+                                    </span>
+                                )}
+                                {activeTab === 'expenses' && <><i className="fas fa-money-bill-wave text-primary"></i> المصروفات</>}
+                                {activeTab === 'reports' && <><i className="fas fa-file-pdf text-primary"></i> التقارير</>}
+                                {activeTab === 'archive' && <><i className="fas fa-archive text-primary"></i> الأرشيف</>}
+                                {activeTab === 'settings' && <><i className="fas fa-cog text-primary"></i> الإعدادات</>}
+                            </h1>
+                            <div className="text-sm font-bold text-slate-600 bg-slate-100 px-4 py-1.5 rounded-full border border-slate-200 flex items-center gap-2">
+                                <i className="fas fa-building text-primary"></i> {settings.companyName}
+                            </div>
+                        </header>
+
+                        {/* Views */}
+                        <main className="p-4 overflow-x-hidden" style={{minHeight: 'calc(100vh - 140px)'}}>
+                            {activeTab === 'dashboard' && <DashboardView 
+                                employees={employees} transactions={transactions} expenses={expenses} settings={settings} 
+                                onAddEmp={() => setShowGlobalEmpModal(true)} onAddExp={() => setShowGlobalExpModal(true)}
+                                onResetPeriod={(archiveData) => {
+                                    const timestamp = new Date().getTime().toString();
+                                    const newArchive = { id: timestamp, name: archiveData.name, date: new Date().toISOString() };
+                                    
+                                    const newTrans = transactions.map(t => !t.archiveId ? {...t, archiveId: timestamp} : t);
+                                    const newExp = expenses.map(e => !e.archiveId ? {...e, archiveId: timestamp} : e);
+                                    
+                                    setTransactions(newTrans); setExpenses(newExp); setArchives([...archives, newArchive]);
+                                    alert('تم إقفال وتصفير الفترة بنجاح! تم حفظ البيانات في الأرشيف.');
+                                }}
+                            />}
+                            
+                            {activeTab === 'employees' && !selectedEmployee && (
+                                <EmployeesView employees={employees} setEmployees={setEmployees} onSelectEmployee={setSelectedEmployee} transactions={transactions} settings={settings} />
+                            )}
+                            
+                            {activeTab === 'employees' && selectedEmployee && (
+                                <EmployeeDetailView employee={selectedEmployee} updateEmployee={(updated) => { setEmployees(employees.map(e => e.id === updated.id ? updated : e)); setSelectedEmployee(updated); }} transactions={transactions} setTransactions={setTransactions} settings={settings} archives={archives} />
+                            )}
+                            
+                            {activeTab === 'expenses' && <ExpensesView expenses={expenses} setExpenses={setExpenses} settings={settings} archives={archives} />}
+                            
+                            {activeTab === 'reports' && <ReportsView employees={employees} transactions={transactions} expenses={expenses} settings={settings} setReportHtml={setReportHtml} archives={archives} />}
+                            
+                            {activeTab === 'archive' && <ArchiveView archives={archives} transactions={transactions} expenses={expenses} settings={settings} />}
+
+                            {activeTab === 'settings' && <SettingsView settings={settings} setSettings={setSettings} setPin={setPin} employees={employees} transactions={transactions} expenses={expenses} archives={archives} />}
+                        </main>
+                    </div>
+
+                    {/* Mobile Bottom Navigation */}
+                    <div className="md:hidden glass-nav fixed bottom-0 left-0 right-0 h-16 flex justify-around items-center z-40 pb-safe">
+                        <MobileNavItem icon="fa-chart-pie" label="الرئيسية" active={activeTab === 'dashboard'} onClick={() => {setActiveTab('dashboard'); setSelectedEmployee(null);}} />
+                        <MobileNavItem icon="fa-users" label="الموظفين" active={activeTab === 'employees'} onClick={() => {setActiveTab('employees'); setSelectedEmployee(null);}} />
+                        <MobileNavItem icon="fa-plus-circle" label="إجراء" main={true} onClick={() => setShowGlobalExpModal(true)} />
+                        <MobileNavItem icon="fa-file-pdf" label="التقارير" active={activeTab === 'reports'} onClick={() => {setActiveTab('reports'); setSelectedEmployee(null);}} />
+                        <MobileNavItem icon="fa-cog" label="الإعدادات" active={activeTab === 'settings'} onClick={() => {setActiveTab('settings'); setSelectedEmployee(null);}} />
+                    </div>
+
+                    {/* Global Modals */}
+                    {showGlobalEmpModal && <EmployeeFormModal onClose={() => setShowGlobalEmpModal(false)} onSave={(newEmp) => { setEmployees([...employees, { ...newEmp, id: generateId() }]); setShowGlobalEmpModal(false); setActiveTab('employees'); }} />}
+                    {showGlobalExpModal && <ExpenseModal onClose={() => setShowGlobalExpModal(false)} onSave={(newExp) => { setExpenses([...expenses, { ...newExp, id: generateId(), archiveId: null }]); setShowGlobalExpModal(false); }} />}
+                </div>
+            );
+        }
+
+        // --- View: Dashboard ---
+        function DashboardView({ employees, transactions, expenses, settings, onAddEmp, onAddExp, onResetPeriod }) {
+            const [showBreakdown, setShowBreakdown] = useState(null); // 'employees' | 'expenses' | null
+            
+            // Only calculate for ACTIVE (unarchived) data
+            const activeTrans = transactions.filter(t => !t.archiveId);
+            const activeExp = expenses.filter(e => !e.archiveId);
+
+            const totalEmployees = employees.length;
+            const currentExpenses = activeExp.reduce((sum, e) => sum + Number(e.amount), 0);
+
+            let totalSalaries = 0;
+            let totalAdvances = 0;
+            let totalNet = 0;
+            
+            const empDetails = employees.map(emp => {
+                totalSalaries += Number(emp.basicSalary);
+                const empT = activeTrans.filter(t => t.employeeId === emp.id);
+                let add = 0, sub = 0;
+                empT.forEach(t => {
+                    if(t.type === 'bonus' || t.type === 'salary') add += Number(t.amount);
+                    if(t.type === 'deduction' || t.type === 'advance') {
+                        sub += Number(t.amount);
+                        if(t.type === 'advance') totalAdvances += Number(t.amount);
+                    }
+                });
+                const net = Number(emp.basicSalary) + add - sub;
+                totalNet += net;
+                return { ...emp, net, add, sub };
+            });
+
+            const handleResetClick = () => {
+                const name = prompt('سيتم تصفير الفترة الحالية ونقلها للأرشيف.\nأدخل اسم لهذه الفترة (مثال: شهر مارس 2026):', 'الفترة الحالية');
+                if(name) onResetPeriod({ name });
+            };
+
+            return (
+                <div className="space-y-6">
+                    {/* Header Banner */}
+                    <div className="bg-gradient-to-r from-dark to-slate-800 rounded-3xl p-6 text-white shadow-lg relative overflow-hidden">
+                        <div className="absolute -right-10 -top-10 w-40 h-40 bg-white opacity-5 rounded-full blur-2xl"></div>
+                        <h2 className="text-sm text-slate-300 mb-1">الفترة الحالية (النشطة)</h2>
+                        <div className="text-3xl font-black mb-4">{formatMoney(totalNet + currentExpenses)} <span className="text-lg font-normal text-slate-400">{settings.currency}</span></div>
+                        <p className="text-xs text-slate-400"><i className="fas fa-info-circle"></i> إجمالي المطلوب دفعه (رواتب صافية + مصروفات)</p>
+                    </div>
+
+                    {/* Stats Grid (Interactive) */}
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                        <div onClick={() => setShowBreakdown('employees')} className="cursor-pointer transform hover:scale-[1.02] transition">
+                            <StatCard title="الموظفين" value={totalEmployees} icon="fa-users" color="bg-blue-500" />
+                        </div>
+                        <div onClick={() => setShowBreakdown('expenses')} className="cursor-pointer transform hover:scale-[1.02] transition">
+                            <StatCard title="مصروفات الفترة" value={formatMoney(currentExpenses)} sub={settings.currency} icon="fa-money-bill-wave" color="bg-red-500" />
+                        </div>
+                        <StatCard title="صافي الرواتب" value={formatMoney(totalNet)} sub={settings.currency} icon="fa-wallet" color="bg-emerald-500" />
+                        <StatCard title="سلفيات الفترة" value={formatMoney(totalAdvances)} sub={settings.currency} icon="fa-hand-holding-dollar" color="bg-amber-500" />
+                    </div>
+
+                    {/* Actions & Charts */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div className="bg-white rounded-3xl p-5 shadow-sm border border-slate-100">
+                            <h3 className="font-bold text-slate-700 mb-4 flex items-center"><i className="fas fa-bolt text-accent ml-2 text-xl"></i> إجراءات سريعة</h3>
+                            <div className="grid grid-cols-2 gap-3">
+                                <button onClick={onAddEmp} className="p-4 bg-blue-50 rounded-2xl text-center hover:bg-blue-100 transition border border-blue-100 group">
+                                    <div className="w-12 h-12 bg-white rounded-full flex items-center justify-center mx-auto mb-2 shadow-sm group-hover:scale-110 transition">
+                                        <i className="fas fa-user-plus text-primary text-xl"></i>
+                                    </div>
+                                    <div className="text-sm font-bold text-slate-700">موظف جديد</div>
+                                </button>
+                                <button onClick={onAddExp} className="p-4 bg-red-50 rounded-2xl text-center hover:bg-red-100 transition border border-red-100 group">
+                                    <div className="w-12 h-12 bg-white rounded-full flex items-center justify-center mx-auto mb-2 shadow-sm group-hover:scale-110 transition">
+                                        <i className="fas fa-receipt text-red-500 text-xl"></i>
+                                    </div>
+                                    <div className="text-sm font-bold text-slate-700">صرفية جديدة</div>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="bg-white rounded-3xl p-5 shadow-sm border border-slate-100 flex flex-col justify-between">
+                            <div>
+                                <h3 className="font-bold text-slate-700 mb-2 flex items-center"><i className="fas fa-power-off text-slate-400 ml-2"></i> تصفير الفترة</h3>
+                                <p className="text-sm text-slate-500 mb-4 leading-relaxed">قم بإنهاء وتصفير الشهر الحالي ونقل جميع السجلات والمصروفات إلى الأرشيف للبدء بشهر جديد بنظافة.</p>
+                            </div>
+                            <button onClick={handleResetClick} className="w-full py-3 bg-slate-800 text-white rounded-xl font-bold hover:bg-slate-900 transition flex items-center justify-center gap-2 shadow-md">
+                                <i className="fas fa-archive"></i> إقفال الفترة الحالية
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Interactive Bottom Sheets */}
+                    {showBreakdown === 'employees' && (
+                        <BottomSheet title="تفصيل رواتب الموظفين" onClose={() => setShowBreakdown(null)}>
+                            <div className="space-y-3 mt-4">
+                                {empDetails.map(e => (
+                                    <div key={e.id} className="flex justify-between items-center p-3 bg-slate-50 rounded-xl border border-slate-100">
+                                        <div>
+                                            <p className="font-bold text-slate-800">{e.name}</p>
+                                            <p className="text-xs text-slate-400">أساسي: {e.basicSalary}</p>
+                                        </div>
+                                        <div className="text-left">
+                                            <p className="font-bold text-emerald-600">{formatMoney(e.net)}</p>
+                                            <p className="text-[10px] text-slate-400">إضافة: {e.add} | خصم: {e.sub}</p>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </BottomSheet>
+                    )}
+
+                    {showBreakdown === 'expenses' && (
+                        <BottomSheet title="تفصيل مصروفات الفترة" onClose={() => setShowBreakdown(null)}>
+                            <div className="space-y-3 mt-4">
+                                {activeExp.length === 0 ? <p className="text-center text-slate-400 py-4">لا توجد مصروفات حالية</p> : 
+                                    activeExp.map(e => (
+                                    <div key={e.id} className="flex justify-between items-center p-3 bg-slate-50 rounded-xl border border-slate-100">
+                                        <div className="flex items-center gap-3">
+                                            <div className="w-8 h-8 bg-red-100 text-red-500 rounded-full flex items-center justify-center"><i className="fas fa-tag text-xs"></i></div>
+                                            <div>
+                                                <p className="font-bold text-slate-800">{e.name}</p>
+                                                <p className="text-xs text-slate-400">{formatDate(e.date)}</p>
+                                            </div>
+                                        </div>
+                                        <p className="font-bold text-red-600">{formatMoney(e.amount)}</p>
+                                    </div>
+                                ))}
+                            </div>
+                        </BottomSheet>
+                    )}
+                </div>
+            );
+        }
+
+        // --- View: Employees ---
+        function EmployeesView({ employees, setEmployees, onSelectEmployee, transactions, settings }) {
+            const [searchTerm, setSearchTerm] = useState('');
+            const filteredEmployees = employees.filter(e => e.name.includes(searchTerm) || (e.job && e.job.includes(searchTerm)));
+
+            const calcNet = (empId, basic) => {
+                const activeTrans = transactions.filter(t => t.employeeId === empId && !t.archiveId);
+                let net = Number(basic);
+                activeTrans.forEach(t => {
+                    if (['bonus', 'salary'].includes(t.type)) net += Number(t.amount);
+                    if (['deduction', 'advance'].includes(t.type)) net -= Number(t.amount);
+                });
+                return net;
+            };
+
+            return (
+                <div className="relative h-full">
+                    <div className="relative mb-6">
+                        <i className="fas fa-search absolute top-3.5 right-4 text-slate-400"></i>
+                        <input type="text" placeholder="بحث عن موظف..." className="w-full bg-white border border-slate-200 rounded-2xl py-3 pr-12 pl-4 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 shadow-sm transition" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} />
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-24">
+                        {filteredEmployees.map(emp => (
+                            <div key={emp.id} className="bg-white rounded-3xl p-4 shadow-sm border border-slate-100 flex items-center gap-4 cursor-pointer hover:shadow-md transition group" onClick={() => onSelectEmployee(emp)}>
+                                <div className="w-14 h-14 bg-gradient-to-tr from-blue-50 to-blue-100 text-primary rounded-full flex items-center justify-center text-xl font-bold border border-blue-200 group-hover:scale-105 transition">
+                                    {emp.name.charAt(0)}
+                                </div>
+                                <div className="flex-1">
+                                    <h3 className="font-bold text-slate-800 text-lg">{emp.name}</h3>
+                                    <p className="text-xs text-slate-500 mb-1">{emp.job || 'بدون مسمى'}</p>
+                                    <div className="text-sm font-bold text-emerald-600 bg-emerald-50 border border-emerald-100 inline-block px-3 py-0.5 rounded-lg">
+                                        الصافي: {formatMoney(calcNet(emp.id, emp.basicSalary))}
+                                    </div>
+                                </div>
+                                <i className="fas fa-chevron-left text-slate-300 group-hover:text-primary transition transform group-hover:-translate-x-1"></i>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+        }
+
+        // --- View: Employee Detail (Ledger) ---
+        function EmployeeDetailView({ employee, updateEmployee, transactions, setTransactions, settings, archives }) {
+            const [showTransModal, setShowTransModal] = useState(false);
+            const [viewMode, setViewMode] = useState('active'); // active, or archiveId
+
+            const empTransactions = transactions.filter(t => t.employeeId === employee.id);
+            const displayedTrans = viewMode === 'active' ? empTransactions.filter(t => !t.archiveId) : empTransactions.filter(t => t.archiveId === viewMode);
+
+            // Sorting: newest first
+            displayedTrans.sort((a, b) => new Date(b.date) - new Date(a.date));
+
+            let additions = 0, deductions = 0;
+            displayedTrans.forEach(t => {
+                if (['bonus', 'salary'].includes(t.type)) additions += Number(t.amount);
+                if (['deduction', 'advance'].includes(t.type)) deductions += Number(t.amount);
+            });
+
+            const hourlyRate = (employee.basicSalary / 240).toFixed(2);
+            const netSalary = Number(employee.basicSalary) + additions - deductions;
+
+            const handleDeleteTrans = (id) => {
+                if(confirm('تأكيد الحذف؟')) setTransactions(transactions.filter(t => t.id !== id));
+            };
+
+            return (
+                <div className="space-y-6 pb-24">
+                    {/* Header Card */}
+                    <div className="bg-dark text-white rounded-3xl p-6 shadow-xl relative overflow-hidden border border-slate-700">
+                        <div className="absolute top-0 right-0 w-full h-full opacity-10 bg-[url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMCIgaGVpZ2h0PSIyMCI+PGNpcmNsZSBjeD0iMSIgY3k9IjEiIHI9IjEiIGZpbGw9IiNmZmYiLz48L3N2Zz4=')]"></div>
+                        <div className="relative z-10 flex flex-col md:flex-row gap-6 items-center">
+                            <div className="w-20 h-20 bg-white/10 backdrop-blur-md rounded-2xl flex items-center justify-center text-4xl font-black border border-white/20 shadow-inner">
+                                {employee.name.charAt(0)}
+                            </div>
+                            <div className="text-center md:text-right flex-1">
+                                <h2 className="text-2xl font-black mb-1">{employee.name}</h2>
+                                <p className="text-slate-300 text-sm mb-3"><i className="fas fa-briefcase ml-1"></i> {employee.job}</p>
+                                <div className="flex flex-wrap justify-center md:justify-start gap-2">
+                                    <span className="bg-white/10 border border-white/20 px-3 py-1 rounded-lg text-xs backdrop-blur-sm">أساسي: {formatMoney(employee.basicSalary)}</span>
+                                    <span className="bg-white/10 border border-white/20 px-3 py-1 rounded-lg text-xs backdrop-blur-sm">ساعة: {formatMoney(hourlyRate)}</span>
+                                </div>
+                            </div>
+                            <div className="bg-white text-dark p-4 rounded-2xl text-center min-w-[140px] shadow-lg transform rotate-1 hover:rotate-0 transition duration-300">
+                                <p className="text-xs font-bold text-slate-500 mb-1">الصافي ({viewMode === 'active' ? 'الحالي' : 'المؤرشف'})</p>
+                                <p className="text-2xl font-black text-primary">{formatMoney(netSalary)}</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Timeline Controls */}
+                    <div className="flex justify-between items-center px-2">
+                        <h3 className="font-bold text-slate-700 text-lg flex items-center gap-2"><i className="fas fa-list-ul text-primary"></i> سجل العمليات</h3>
+                        <select className="bg-white border border-slate-200 text-sm rounded-xl p-2 focus:outline-none focus:ring-2 focus:ring-primary/20 shadow-sm font-bold" value={viewMode} onChange={(e) => setViewMode(e.target.value)}>
+                            <option value="active">الفترة الحالية (نشط)</option>
+                            {archives.map(a => <option key={a.id} value={a.id}>أرشيف: {a.name}</option>)}
+                        </select>
+                    </div>
+
+                    {/* Timeline */}
+                    <div className="bg-white rounded-3xl shadow-sm border border-slate-100 overflow-hidden relative">
+                        <div className="absolute top-0 right-8 bottom-0 w-0.5 bg-slate-100"></div>
+                        <div className="p-4 space-y-0">
+                            {/* Static Row: Basic Salary */}
+                            <div className="relative pl-4 pr-12 py-4 border-b border-slate-50">
+                                <div className="absolute right-6 top-1/2 -translate-y-1/2 w-4 h-4 bg-emerald-500 rounded-full border-4 border-white shadow-sm z-10"></div>
+                                <div className="flex justify-between items-center">
+                                    <div><p className="font-bold text-slate-800">الراتب الأساسي</p><p className="text-xs text-slate-400">استحقاق ثابت</p></div>
+                                    <div className="text-emerald-600 font-bold bg-emerald-50 px-3 py-1 rounded-lg border border-emerald-100">+ {formatMoney(employee.basicSalary)}</div>
+                                </div>
+                            </div>
+
+                            {displayedTrans.length === 0 ? <div className="text-center py-10 text-slate-400 relative z-10 bg-white">لا توجد عمليات.</div> : 
+                                displayedTrans.map(trans => (
+                                <div key={trans.id} className="relative pl-4 pr-12 py-4 border-b border-slate-50 group">
+                                    <div className={`absolute right-6 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full border-4 border-white shadow-sm z-10 ${['bonus', 'salary'].includes(trans.type) ? 'bg-blue-500' : 'bg-red-500'}`}></div>
+                                    <div className="flex justify-between items-center">
+                                        <div>
+                                            <p className="font-bold text-slate-800 flex items-center gap-2">
+                                                {getTransTypeName(trans.type)}
+                                                {viewMode !== 'active' && <span className="bg-slate-100 text-slate-400 text-[10px] px-2 py-0.5 rounded">مؤرشف</span>}
+                                            </p>
+                                            <p className="text-xs text-slate-500">{trans.reason} <span className="mx-1">•</span> {formatDate(trans.date)}</p>
+                                        </div>
+                                        <div className="flex items-center gap-3">
+                                            {viewMode === 'active' && <button onClick={() => handleDeleteTrans(trans.id)} className="text-red-400 opacity-0 group-hover:opacity-100 transition p-2"><i className="fas fa-trash"></i></button>}
+                                            <div className={`font-bold px-3 py-1 rounded-lg border ${['bonus', 'salary'].includes(trans.type) ? 'text-blue-600 bg-blue-50 border-blue-100' : 'text-red-600 bg-red-50 border-red-100'}`}>
+                                                {['bonus', 'salary'].includes(trans.type) ? '+' : '-'} {formatMoney(trans.amount)}
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    {viewMode === 'active' && (
+                        <button onClick={() => setShowTransModal(true)} className="fixed bottom-20 left-4 md:bottom-8 md:left-8 w-14 h-14 bg-dark text-white rounded-full flex items-center justify-center text-2xl fab z-20 hover:scale-110 transition duration-300">
+                            <i className="fas fa-plus"></i>
+                        </button>
+                    )}
+
+                    {showTransModal && <TransactionModal employee={employee} hourlyRate={hourlyRate} onClose={() => setShowTransModal(false)} onSave={(newTrans) => { setTransactions([...transactions, { ...newTrans, id: generateId(), employeeId: employee.id, archiveId: null }]); setShowTransModal(false); }} />}
+                </div>
+            );
+        }
+
+        // --- View: Expenses ---
+        function ExpensesView({ expenses, setExpenses, settings, archives }) {
+            const [viewMode, setViewMode] = useState('active');
+            const displayedExpenses = viewMode === 'active' ? expenses.filter(e => !e.archiveId) : expenses.filter(e => e.archiveId === viewMode);
+            
+            displayedExpenses.sort((a, b) => new Date(b.date) - new Date(a.date));
+            const total = displayedExpenses.reduce((sum, e) => sum + Number(e.amount), 0);
+
+            return (
+                <div className="relative h-full pb-24">
+                    <div className="bg-gradient-to-r from-red-500 to-rose-600 rounded-3xl p-6 text-white mb-6 flex justify-between items-center shadow-lg relative overflow-hidden">
+                        <div className="absolute -right-10 -bottom-10 w-32 h-32 bg-white opacity-10 rounded-full"></div>
+                        <div className="relative z-10">
+                            <p className="text-white/80 text-sm mb-1 font-bold">إجمالي المصروفات ({viewMode === 'active' ? 'الحالية' : 'المؤرشفة'})</p>
+                            <h2 className="text-4xl font-black">{formatMoney(total)} <span className="text-lg font-normal">{settings.currency}</span></h2>
+                        </div>
+                        <i className="fas fa-receipt text-6xl opacity-20 relative z-10 transform -rotate-12"></i>
+                    </div>
+
+                    <div className="flex justify-between items-center mb-4 px-2">
+                        <h3 className="font-bold text-slate-700 text-lg flex items-center gap-2"><i className="fas fa-tags text-primary"></i> سجل المصروفات</h3>
+                        <select className="bg-white border border-slate-200 text-sm rounded-xl p-2 focus:outline-none shadow-sm font-bold" value={viewMode} onChange={e=>setViewMode(e.target.value)}>
+                            <option value="active">الفترة الحالية (نشط)</option>
+                            {archives.map(a => <option key={a.id} value={a.id}>أرشيف: {a.name}</option>)}
+                        </select>
+                    </div>
+
+                    <div className="space-y-3">
+                        {displayedExpenses.length === 0 ? <div className="text-center py-10 text-slate-400 bg-white rounded-3xl border border-slate-100">لا توجد مصروفات مسجلة.</div> : 
+                            displayedExpenses.map(exp => (
+                            <div key={exp.id} className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex justify-between items-center group hover:shadow-md transition">
+                                <div className="flex items-center gap-4">
+                                    <div className="w-12 h-12 rounded-xl bg-slate-50 flex items-center justify-center text-slate-400 border border-slate-100 group-hover:bg-red-50 group-hover:text-red-500 transition">
+                                        <i className="fas fa-tag"></i>
+                                    </div>
+                                    <div>
+                                        <h4 className="font-bold text-slate-800">{exp.name}</h4>
+                                        <p className="text-xs text-slate-400">{exp.category} • {formatDate(exp.date)}</p>
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-4">
+                                    {viewMode === 'active' && <button onClick={() => {if(confirm('حذف؟')) setExpenses(expenses.filter(e=>e.id!==exp.id))}} className="text-red-400 opacity-0 group-hover:opacity-100 transition p-2 bg-red-50 rounded-lg"><i className="fas fa-trash"></i></button>}
+                                    <span className="font-black text-lg text-slate-700">{formatMoney(exp.amount)}</span>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+        }
+
+        // --- View: Reports (PDF with 3 Templates) ---
+        function ReportsView({ employees, transactions, expenses, settings, setReportHtml, archives }) {
+            const [reportType, setReportType] = useState('all_employees');
+            const [period, setPeriod] = useState('active'); // active or archiveId
+            const [template, setTemplate] = useState('modern'); // corporate, classic, modern
+
+            const generateReport = () => {
+                const currentDate = new Date().toLocaleString('ar-LY');
+                let periodName = period === 'active' ? 'الفترة الحالية' : archives.find(a => a.id === period)?.name || '';
+                let title = reportType === 'all_employees' ? `تقرير الرواتب الشامل - ${periodName}` : `تقرير المصروفات - ${periodName}`;
+                let contentHtml = '';
+
+                // CSS Templates
+                const cssCorporate = `
+                    body { font-family: 'Tajawal', sans-serif; direction: rtl; color: #1e293b; }
+                    .header { text-align: center; border-bottom: 4px solid #2563eb; padding-bottom: 20px; margin-bottom: 30px; }
+                    .logo { font-size: 28px; font-weight: 900; color: #2563eb; }
+                    table { width: 100%; border-collapse: collapse; margin-bottom: 30px; font-size: 14px; }
+                    th, td { border: 1px solid #cbd5e1; padding: 12px; text-align: right; }
+                    th { background-color: #f1f5f9; color: #0f172a; font-weight: bold; border-bottom: 2px solid #94a3b8; }
+                    .totals { background: #f8fafc; padding: 15px; border: 2px solid #e2e8f0; border-radius: 8px; display: flex; justify-content: space-around; font-weight: bold;}
+                `;
+                
+                const cssClassic = `
+                    body { font-family: Arial, sans-serif; direction: rtl; color: #000; }
+                    .header { text-align: center; border-bottom: 1px dashed #000; padding-bottom: 10px; margin-bottom: 20px; }
+                    .logo { font-size: 24px; font-weight: bold; }
+                    table { width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 13px; }
+                    th, td { border-bottom: 1px solid #000; padding: 8px; text-align: right; }
+                    th { border-top: 1px solid #000; border-bottom: 2px solid #000; }
+                    .totals { padding: 10px; border: 1px solid #000; display: flex; justify-content: space-around; font-weight: bold; }
+                `;
+
+                const cssModern = `
+                    body { font-family: 'Tajawal', sans-serif; direction: rtl; color: #334155; }
+                    .header { display: flex; justify-content: space-between; align-items: center; background: #f8fafc; padding: 20px; border-radius: 16px; margin-bottom: 30px; }
+                    .logo { font-size: 24px; font-weight: 900; color: #0f172a; background: #e2e8f0; padding: 10px 20px; border-radius: 12px; }
+                    .report-title { font-size: 22px; font-weight: bold; color: #2563eb; }
+                    table { width: 100%; border-collapse: separate; border-spacing: 0; margin-bottom: 30px; font-size: 14px; }
+                    th, td { padding: 15px; text-align: right; border-bottom: 1px solid #f1f5f9; }
+                    th { background-color: #f8fafc; color: #64748b; font-weight: bold; text-transform: uppercase; font-size: 12px;}
+                    tr:last-child td { border-bottom: none; }
+                    .totals { background: linear-gradient(135deg, #f8fafc, #f1f5f9); padding: 20px; border-radius: 16px; display: flex; justify-content: space-around; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); }
+                `;
+
+                const activeStyles = template === 'corporate' ? cssCorporate : template === 'classic' ? cssClassic : cssModern;
+
+                const baseStyles = `
+                    <style>
+                        ${activeStyles}
+                        .meta { font-size: 12px; color: #64748b; margin-top: 5px; }
+                        .total-box { text-align: center; }
+                        .total-label { font-size: 12px; color: #64748b; margin-bottom: 5px; }
+                        .total-val { font-size: 20px; color: #0f172a; }
+                        .footer { position: absolute; bottom: 20px; width: 100%; text-align: center; font-size: 10px; color: #94a3b8; border-top: 1px solid #e2e8f0; padding-top: 10px;}
+                    </style>
+                `;
+
+                // Data Filtering
+                const tData = period === 'active' ? transactions.filter(t => !t.archiveId) : transactions.filter(t => t.archiveId === period);
+                const eData = period === 'active' ? expenses.filter(e => !e.archiveId) : expenses.filter(e => e.archiveId === period);
+
+                if (reportType === 'all_employees') {
+                    let totalBasic = 0, totalNet = 0;
+                    let rows = employees.map(emp => {
+                        const empT = tData.filter(t => t.employeeId === emp.id);
+                        let add = 0, sub = 0;
+                        empT.forEach(t => {
+                            if(['bonus','salary'].includes(t.type)) add += Number(t.amount);
+                            if(['deduction','advance'].includes(t.type)) sub += Number(t.amount);
+                        });
+                        const net = Number(emp.basicSalary) + add - sub;
+                        totalBasic += Number(emp.basicSalary); totalNet += net;
+                        return `<tr><td>${emp.name}</td><td>${emp.job || '-'}</td><td>${formatMoney(emp.basicSalary)}</td><td style="color: green">+${formatMoney(add)}</td><td style="color: red">-${formatMoney(sub)}</td><td style="font-weight: bold">${formatMoney(net)}</td></tr>`;
+                    }).join('');
+
+                    contentHtml = `
+                        <table>
+                            <thead><tr><th>الاسم</th><th>الوظيفة</th><th>الأساسي</th><th>إضافات</th><th>خصومات</th><th>الصافي المستحق</th></tr></thead>
+                            <tbody>${rows}</tbody>
+                        </table>
+                        <div class="totals">
+                            <div class="total-box"><div class="total-label">إجمالي الأساسي</div><div class="total-val">${formatMoney(totalBasic)}</div></div>
+                            <div class="total-box"><div class="total-label">إجمالي المطلوب دفعه</div><div class="total-val" style="${template==='corporate'?'color:#2563eb':''}">${formatMoney(totalNet)} ${settings.currency}</div></div>
+                        </div>
+                    `;
+                } else {
+                    let totalExp = 0;
+                    let rows = eData.map(e => {
+                        totalExp += Number(e.amount);
+                        return `<tr><td>${formatDate(e.date)}</td><td>${e.name}</td><td>${e.category}</td><td style="font-weight:bold">${formatMoney(e.amount)}</td></tr>`;
+                    }).join('');
+
+                    contentHtml = `
+                        <table>
+                            <thead><tr><th>التاريخ</th><th>البيان</th><th>التصنيف</th><th>القيمة</th></tr></thead>
+                            <tbody>${rows || '<tr><td colspan="4" style="text-align:center">لا توجد بيانات</td></tr>'}</tbody>
+                        </table>
+                        <div class="totals" style="justify-content: flex-end; padding-right:30px">
+                            <div class="total-box"><div class="total-label">إجمالي المصروفات</div><div class="total-val" style="color:red">${formatMoney(totalExp)} ${settings.currency}</div></div>
+                        </div>
+                    `;
+                }
+
+                const headerHtml = template === 'modern' ? `
+                    <div class="header">
+                        <div>
+                            <div class="report-title">${title}</div>
+                            <div class="meta">تاريخ الإصدار: ${currentDate}</div>
+                        </div>
+                        <div class="logo">${settings.companyName}</div>
+                    </div>
+                ` : `
+                    <div class="header">
+                        <div class="logo">${settings.companyName}</div>
+                        <div class="report-title" style="margin-top:10px; font-size: 20px; font-weight:bold;">${title}</div>
+                        <div class="meta" style="margin-top:5px;">تاريخ الإصدار: ${currentDate}</div>
+                    </div>
+                `;
+
+                setReportHtml(`
+                    <div style="padding: 40px; min-height: 100vh; position: relative;">
+                        ${baseStyles}
+                        ${headerHtml}
+                        ${contentHtml}
+                        <div class="footer">أُنشئ بواسطة نظام BØFA Manager Pro - صفحة 1</div>
+                    </div>
+                `);
+            };
+
+            return (
+                <div className="max-w-3xl mx-auto space-y-6">
+                    <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100 mt-2">
+                        <h2 className="text-xl font-bold mb-6 text-slate-800 flex items-center gap-2"><i className="fas fa-magic text-accent"></i> مولد التقارير الذكي</h2>
+                        
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div>
+                                <label className="block text-sm font-bold text-slate-700 mb-2">نوع التقرير</label>
+                                <select className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:ring-2 focus:ring-primary/20 outline-none" value={reportType} onChange={e => setReportType(e.target.value)}>
+                                    <option value="all_employees">تقرير الرواتب الشامل</option>
+                                    <option value="expenses">تقرير المصروفات</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-bold text-slate-700 mb-2">الفترة الزمنية</label>
+                                <select className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 focus:ring-2 focus:ring-primary/20 outline-none" value={period} onChange={e => setPeriod(e.target.value)}>
+                                    <option value="active">الفترة الحالية (النشطة)</option>
+                                    {archives.map(a => <option key={a.id} value={a.id}>أرشيف: {a.name}</option>)}
+                                </select>
+                            </div>
+                        </div>
+
+                        <div className="mt-6">
+                            <label className="block text-sm font-bold text-slate-700 mb-2">قالب التصميم (Template)</label>
+                            <div className="grid grid-cols-3 gap-3">
+                                {[{id:'modern', name:'حديث', icon:'fa-leaf'}, {id:'corporate', name:'رسمي', icon:'fa-building'}, {id:'classic', name:'كلاسيكي', icon:'fa-print'}].map(t => (
+                                    <div key={t.id} onClick={() => setTemplate(t.id)} className={`cursor-pointer border-2 rounded-xl p-3 text-center transition ${template === t.id ? 'border-primary bg-blue-50 text-primary' : 'border-slate-200 text-slate-500 hover:bg-slate-50'}`}>
+                                        <i className={`fas ${t.icon} text-xl mb-1`}></i>
+                                        <div className="text-xs font-bold">{t.name}</div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="pt-8">
+                            <button onClick={generateReport} className="w-full bg-dark hover:bg-slate-800 text-white font-bold py-4 rounded-xl transition shadow-lg flex justify-center items-center gap-2">
+                                <i className="fas fa-file-pdf text-red-400"></i> إنشاء وعرض التقرير
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // --- View: Settings & Archive ---
+        function SettingsView({ settings, setSettings, setPin, employees, transactions, expenses, archives }) {
+            const handleBackup = () => {
+                const data = { employees, transactions, expenses, archives, settings };
+                const blob = new Blob([JSON.stringify(data)], {type: "application/json"});
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `BOFA_Backup_${new Date().toISOString().slice(0,10)}.json`;
+                a.click();
+            };
+
+            const handleRestore = (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    try {
+                        const data = JSON.parse(event.target.result);
+                        if(data.employees && data.settings) {
+                            window.localStorage.setItem('bofa_employees', JSON.stringify(data.employees));
+                            window.localStorage.setItem('bofa_transactions', JSON.stringify(data.transactions));
+                            window.localStorage.setItem('bofa_expenses', JSON.stringify(data.expenses));
+                            window.localStorage.setItem('bofa_archives', JSON.stringify(data.archives || []));
+                            window.localStorage.setItem('bofa_settings', JSON.stringify(data.settings));
+                            alert('تم استعادة النسخة الاحتياطية بنجاح! سيتم إعادة التحميل.');
+                            window.location.reload();
+                        } else alert('ملف غير صالح');
+                    } catch(err) { alert('خطأ في قراءة الملف'); }
+                };
+                reader.readAsText(file);
+            };
+
+            return (
+                <div className="max-w-2xl mx-auto space-y-6 pb-24">
+                    <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100">
+                        <h3 className="font-bold text-slate-800 mb-4 flex items-center gap-2"><i className="fas fa-building text-primary"></i> بيانات الشركة</h3>
+                        <div className="space-y-4">
+                            <div>
+                                <label className="block text-sm text-slate-500 mb-1">اسم المنشأة / المنظومة</label>
+                                <input type="text" className="w-full border border-slate-200 rounded-xl p-3 focus:ring-2 focus:ring-primary/20 outline-none" value={settings.companyName} onChange={e => setSettings({...settings, companyName: e.target.value})} />
+                            </div>
+                            <div>
+                                <label className="block text-sm text-slate-500 mb-1">العملة المحلية</label>
+                                <input type="text" className="w-full border border-slate-200 rounded-xl p-3 focus:ring-2 focus:ring-primary/20 outline-none" value={settings.currency} onChange={e => setSettings({...settings, currency: e.target.value})} />
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100">
+                        <h3 className="font-bold text-slate-800 mb-4 flex items-center gap-2"><i className="fas fa-shield-alt text-emerald-500"></i> الأمان والنسخ الاحتياطي</h3>
+                        <div className="space-y-5">
+                            <div>
+                                <label className="block text-sm text-slate-500 mb-1">تغيير رمز PIN للوصول (4 أرقام)</label>
+                                <input type="text" maxLength="4" placeholder="****" className="w-full border border-slate-200 rounded-xl p-3 text-center tracking-widest text-xl font-black outline-none" onChange={e => { if(e.target.value.length === 4) {setPin(e.target.value); alert('تم تغيير الرمز بنجاح'); e.target.value='';} }} />
+                            </div>
+                            <div className="pt-4 border-t border-slate-100">
+                                <p className="text-xs text-slate-500 mb-3 leading-relaxed">احتفظ بنسخة من بياناتك في مكان آمن للرجوع إليها في حال تغيير المتصفح أو الجهاز.</p>
+                                <div className="flex gap-3">
+                                    <button onClick={handleBackup} className="flex-1 bg-primary text-white py-3 rounded-xl text-sm font-bold shadow-md hover:bg-blue-700 transition"><i className="fas fa-download ml-2"></i> حفظ نسخة</button>
+                                    <label className="flex-1 bg-slate-100 text-slate-700 py-3 rounded-xl text-sm font-bold text-center cursor-pointer hover:bg-slate-200 transition border border-slate-200">
+                                        <i className="fas fa-upload ml-2"></i> استعادة
+                                        <input type="file" accept=".json" className="hidden" onChange={handleRestore} />
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function ArchiveView({ archives }) {
+            return (
+                <div className="max-w-2xl mx-auto">
+                    <div className="bg-dark text-white p-6 rounded-3xl shadow-lg mb-6 flex items-center gap-4">
+                        <div className="w-16 h-16 bg-white/10 rounded-2xl flex items-center justify-center text-3xl"><i className="fas fa-archive"></i></div>
+                        <div>
+                            <h2 className="text-2xl font-black">سجل الأرشيف</h2>
+                            <p className="text-slate-300 text-sm mt-1">يحتوي على الفترات والشهور التي تم إقفالها وتصفيرها.</p>
+                        </div>
+                    </div>
+                    <div className="space-y-3">
+                        {archives.length === 0 ? <p className="text-center text-slate-500 py-10 bg-white rounded-3xl">لا يوجد أرشيف مسجل بعد.</p> : 
+                            archives.map(a => (
+                                <div key={a.id} className="bg-white p-4 rounded-2xl border border-slate-100 flex justify-between items-center shadow-sm">
+                                    <div className="flex items-center gap-3">
+                                        <i className="fas fa-folder text-accent text-2xl"></i>
+                                        <div>
+                                            <p className="font-bold text-slate-800 text-lg">{a.name}</p>
+                                            <p className="text-xs text-slate-400">تاريخ الإقفال: {formatDate(a.date)}</p>
+                                        </div>
+                                    </div>
+                                    <span className="bg-slate-100 text-slate-600 text-xs px-3 py-1 rounded-full font-bold">مغلق</span>
+                                </div>
+                            ))
+                        }
+                    </div>
+                    <p className="text-xs text-center text-slate-400 mt-6 mt-4"><i className="fas fa-info-circle"></i> يمكنك استعراض تفاصيل هذا الأرشيف من داخل شاشات (الموظفين، المصروفات، والتقارير) عبر اختيار اسم الأرشيف من القائمة المنسدلة.</p>
+                </div>
+            );
+        }
+
+        // --- Shared Components ---
+        function BottomSheet({ title, onClose, children }) {
+            return (
+                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-sm">
+                    <div className="absolute inset-0" onClick={onClose}></div>
+                    <div className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 relative z-10 bottom-sheet-enter-active max-h-[85vh] flex flex-col shadow-2xl">
+                        <div className="w-12 h-1.5 bg-slate-200 rounded-full mx-auto mb-4 sm:hidden"></div>
+                        <div className="flex justify-between items-center mb-4 pb-2 border-b border-slate-100">
+                            <h3 className="font-bold text-lg text-slate-800">{title}</h3>
+                            <button onClick={onClose} className="w-8 h-8 bg-slate-100 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-200"><i className="fas fa-times"></i></button>
+                        </div>
+                        <div className="overflow-y-auto no-scrollbar flex-1">{children}</div>
+                    </div>
+                </div>
+            );
+        }
+
+        function NavItem({ icon, label, active, onClick }) {
+            return (
+                <button onClick={onClick} className={`flex items-center w-full p-3.5 rounded-2xl transition text-right ${active ? 'bg-primary text-white font-bold shadow-md' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>
+                    <i className={`fas ${icon} w-6 text-center ml-3 text-lg`}></i> {label}
+                </button>
+            );
+        }
+
+        function MobileNavItem({ icon, label, active, main, onClick }) {
+            if (main) return (
+                <button onClick={onClick} className="relative -top-6 w-14 h-14 bg-primary text-white rounded-full flex items-center justify-center text-2xl shadow-xl shadow-blue-500/40 border-4 border-white/90">
+                    <i className={`fas ${icon}`}></i>
+                </button>
+            );
+            return (
+                <button onClick={onClick} className={`flex flex-col items-center justify-center w-16 h-full transition ${active ? 'text-primary' : 'text-slate-400'}`}>
+                    <i className={`fas ${icon} text-xl mb-1 ${active ? 'transform scale-110' : ''}`}></i>
+                    <span className="text-[10px] font-bold">{label}</span>
+                </button>
+            );
+        }
+
+        function StatCard({ title, value, sub, icon, color }) {
+            return (
+                <div className="bg-white p-4 rounded-3xl shadow-sm border border-slate-100 relative overflow-hidden group">
+                    <div className={`absolute -right-6 -top-6 w-20 h-20 rounded-full opacity-10 ${color} group-hover:scale-[2] transition-transform duration-700`}></div>
+                    <div className={`w-10 h-10 rounded-2xl flex items-center justify-center text-white mb-3 ${color} shadow-sm`}>
+                        <i className={`fas ${icon} text-lg`}></i>
+                    </div>
+                    <p className="text-slate-500 text-xs font-bold mb-1">{title}</p>
+                    <h3 className="text-xl font-black text-slate-800 truncate">{value} <span className="text-[10px] font-normal text-slate-400">{sub}</span></h3>
+                </div>
+            );
+        }
+
+        // --- Modals ---
+        function EmployeeFormModal({ onClose, onSave }) {
+            const [formData, setFormData] = useState({ name: '', job: '', basicSalary: '', hireDate: new Date().toISOString().slice(0, 10) });
+            return (
+                <BottomSheet title="إضافة موظف جديد" onClose={onClose}>
+                    <div className="space-y-4">
+                        <input type="text" placeholder="الاسم الكامل" className="w-full border border-slate-200 rounded-xl p-3 bg-slate-50 focus:bg-white focus:border-primary outline-none" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} />
+                        <div className="flex gap-3">
+                            <input type="text" placeholder="الوظيفة" className="flex-1 border border-slate-200 rounded-xl p-3 bg-slate-50 focus:bg-white focus:border-primary outline-none" value={formData.job} onChange={e => setFormData({...formData, job: e.target.value})} />
+                            <input type="number" placeholder="الراتب الأساسي" className="flex-1 border border-slate-200 rounded-xl p-3 bg-slate-50 focus:bg-white focus:border-primary outline-none font-bold text-primary" value={formData.basicSalary} onChange={e => setFormData({...formData, basicSalary: e.target.value})} />
+                        </div>
+                        <button onClick={() => { if(formData.name && formData.basicSalary) onSave(formData); else alert('الاسم والراتب مطلوبان'); }} className="w-full bg-primary text-white font-bold py-4 rounded-xl shadow-md hover:bg-blue-700 transition mt-4">حفظ الموظف</button>
+                    </div>
+                </BottomSheet>
+            );
+        }
+
+        function TransactionModal({ employee, hourlyRate, onClose, onSave }) {
+            const [type, setType] = useState('advance');
+            const [calcMode, setCalcMode] = useState('money');
+            const [inputValue, setInputValue] = useState('');
+            const [reason, setReason] = useState('');
+            const types = [{ id:'advance', name:'سلفة', color:'red' }, { id:'deduction', name:'خصم', color:'red' }, { id:'bonus', name:'إضافي', color:'blue' }];
+
+            return (
+                <BottomSheet title={`عملية جديدة: ${employee.name}`} onClose={onClose}>
+                    <div className="space-y-5">
+                        <div className="flex bg-slate-100 rounded-xl p-1 gap-1">
+                            {types.map(t => <button key={t.id} onClick={() => setType(t.id)} className={`flex-1 py-2 rounded-lg text-sm font-bold transition ${type === t.id ? `bg-white shadow text-${t.color}-600` : 'text-slate-500'}`}>{t.name}</button>)}
+                        </div>
+                        {type !== 'advance' && (
+                            <div className="flex justify-center gap-6 text-sm">
+                                <label className="flex items-center cursor-pointer gap-2"><input type="radio" checked={calcMode==='money'} onChange={()=>setCalcMode('money')} /> مبلغ مباشر</label>
+                                <label className="flex items-center cursor-pointer gap-2"><input type="radio" checked={calcMode==='hours'} onChange={()=>setCalcMode('hours')} /> حساب بالساعات</label>
+                            </div>
+                        )}
+                        <div className="relative bg-slate-50 rounded-2xl p-4 border border-slate-100">
+                            <input type="number" className="w-full text-center text-4xl font-black text-slate-800 focus:outline-none py-2 bg-transparent" placeholder="0.00" value={inputValue} onChange={e=>setInputValue(e.target.value)} autoFocus />
+                            <div className="text-center text-sm text-slate-400 font-bold mt-1">{calcMode === 'hours' ? 'ساعة عمل' : 'دينار'}</div>
+                        </div>
+                        {calcMode === 'hours' && inputValue && <p className="text-center text-sm text-primary font-bold bg-blue-50 py-2 rounded-lg border border-blue-100">يعادل: {formatMoney(Number(inputValue) * Number(hourlyRate))} دينار</p>}
+                        <input type="text" placeholder="السبب أو الملاحظة" className="w-full border border-slate-200 rounded-xl p-3 bg-slate-50 focus:bg-white focus:border-primary outline-none" value={reason} onChange={e=>setReason(e.target.value)} />
+                        <button onClick={() => {
+                            if(!inputValue || !reason) return;
+                            let amt = calcMode === 'hours' ? (Number(inputValue)*Number(hourlyRate)).toFixed(2) : inputValue;
+                            let rsn = calcMode === 'hours' ? `${reason} (${inputValue} ساعة)` : reason;
+                            onSave({ type, amount: amt, reason: rsn, date: new Date().toISOString() });
+                        }} className="w-full bg-dark text-white font-bold py-4 rounded-xl shadow-md transition hover:bg-slate-800">تأكيد العملية</button>
+                    </div>
+                </BottomSheet>
+            );
+        }
+
+        function ExpenseModal({ onClose, onSave }) {
+            const [formData, setFormData] = useState({ name: '', amount: '', category: 'عام', date: new Date().toISOString().slice(0, 10) });
+            return (
+                <BottomSheet title="صرفية جديدة" onClose={onClose}>
+                    <div className="space-y-4">
+                        <input type="text" placeholder="بيان المصروف" className="w-full border border-slate-200 rounded-xl p-3 bg-slate-50 focus:bg-white outline-none" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} />
+                        <input type="number" placeholder="القيمة بالدينار" className="w-full border border-slate-200 rounded-xl p-3 bg-slate-50 focus:bg-white outline-none font-bold text-red-600 text-2xl text-center" value={formData.amount} onChange={e => setFormData({...formData, amount: e.target.value})} />
+                        <select className="w-full border border-slate-200 rounded-xl p-3 bg-slate-50 focus:bg-white outline-none" value={formData.category} onChange={e => setFormData({...formData, category: e.target.value})}>
+                            <option value="عام">مصروفات عامة</option>
+                            <option value="تشغيل">مصروفات تشغيلية</option>
+                            <option value="مشتريات">مشتريات</option>
+                        </select>
+                        <button onClick={() => { if(formData.name && formData.amount) onSave(formData); }} className="w-full bg-red-500 text-white font-bold py-4 rounded-xl shadow-md hover:bg-red-600 mt-4">تسجيل المصروف</button>
+                    </div>
+                </BottomSheet>
+            );
+        }
+
+        function LoginScreen({ correctPin, onLogin }) {
+            const [input, setInput] = useState('');
+            return (
+                <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4">
+                    <div className="bg-white rounded-[2rem] p-8 w-full max-w-sm shadow-2xl text-center">
+                        <div className="w-24 h-24 bg-gradient-to-tr from-primary to-blue-400 text-white rounded-3xl flex items-center justify-center mx-auto mb-6 shadow-xl shadow-blue-500/30 transform rotate-3">
+                            <i className="fas fa-layer-group text-4xl"></i>
+                        </div>
+                        <h1 className="text-2xl font-black mb-1 text-slate-800">BØFA Pro</h1>
+                        <p className="text-slate-500 mb-8 text-sm">أدخل الرمز السري للمنظومة</p>
+                        <input type="password" placeholder="****" maxLength="4" className="w-full bg-slate-50 border-2 border-slate-100 text-center text-3xl tracking-[1em] p-4 rounded-2xl mb-4 focus:outline-none focus:border-primary transition" value={input} onChange={(e) => {
+                            setInput(e.target.value);
+                            if(e.target.value === correctPin) { setTimeout(onLogin, 200); }
+                        }} pattern="\d*" autoFocus />
+                    </div>
+                </div>
+            );
+        }
+
+        const getTransTypeName = (t) => t==='advance'?'سلفة':t==='deduction'?'خصم':t==='bonus'?'إضافي/مكافأة':'راتب';
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
